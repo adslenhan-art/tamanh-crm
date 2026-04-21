@@ -51,6 +51,7 @@ body {
 }
 .sidebar-logo h1 { font-size: 16px; font-weight: 600; color: var(--text); }
 .sidebar-logo p { font-size: 12px; color: var(--text3); margin-top: 2px; }
+.sidebar-logout { margin-top: 10px; }
 
 .sidebar-nav { padding: 12px 10px; flex: 1; }
 .nav-item {
@@ -486,4 +487,63 @@ tbody td { padding: 11px 14px; font-size: 13.5px; color: var(--text); }
 
 @media (min-width: 769px) {
   .order-cards { display: none !important; }
+}
+
+/* Login */
+.auth-page {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: var(--bg);
+}
+.auth-card {
+  width: 100%;
+  max-width: 380px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  padding: 22px;
+}
+.auth-card h2 {
+  font-size: 20px;
+  margin-bottom: 6px;
+}
+.auth-card p {
+  font-size: 13px;
+  color: var(--text2);
+  margin-bottom: 14px;
+}
+.auth-card label {
+  display: block;
+  margin-bottom: 10px;
+  font-size: 12.5px;
+  color: var(--text2);
+  font-weight: 500;
+}
+.auth-card input {
+  width: 100%;
+  margin-top: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 14px;
+  font-family: inherit;
+}
+.auth-card input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.auth-error {
+  background: rgba(220, 53, 69, 0.1);
+  color: var(--red);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  font-size: 13px;
+}
+.auth-submit {
+  width: 100%;
 }

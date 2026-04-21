@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "ggg": "git add . && (git commit -m \"update $(date +%Y-%m-%d\\ %H:%M)\" || true) && git add . && (git commit -m \"update $(date +%Y-%m-%d\\ %H:%M) (post)\" || true) && git pull --rebase origin main && git push"
   },
   "dependencies": {
     "googleapis": "^144.0.0",

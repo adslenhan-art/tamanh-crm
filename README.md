@@ -4,10 +4,18 @@
 
 ## Tính năng
 - Thêm, sửa, xoá đơn hàng
+- Menu theo nghiệp vụ: `Đơn hàng`, `Quản lý may`, `Quản lý thêu`
 - Import file .xlsx (đúng cấu trúc)
 - Xuất Excel
 - Lọc theo trạng thái, tìm kiếm
 - Thống kê tổng quan
+
+## Cấu hình trạng thái
+
+- Danh sách trạng thái chính thức nằm ở file `src/config/appConfig.js`.
+- Muốn thêm/sửa/xoá trạng thái: chỉnh `ORDER_STATUSES` trong file này.
+- Trạng thái mặc định khi tạo đơn: `DEFAULT_STATUS`.
+- Màu badge theo trạng thái: `STATUS_CLASS_MAP`.
 
 ## Deploy lên Vercel (miễn phí)
 
@@ -60,7 +68,7 @@ Tab mặc định **`Đơn Hàng`**. API ghi đủ **18 cột** theo đúng th�
 | L | Thợ may trả | **Ngày** thợ may trả |
 | M | Giao thợ thêu | **Tên** thợ thêu |
 | N | Thợ thêu trả | **Ngày** thợ thêu trả |
-| O | Trạng thái | Mới / Đang xử lý / … |
+| O | Trạng thái | Đơn mới, Order Vải, Gửi Thợ May, Gửi Thợ Thêu, Gửi Hàng, Đã Nhận, Hoàn Đơn, Sửa Lại SP, Bỏ Cọc |
 | P | Ngày giao thợ may | Ngày giao vải cho thợ may |
 | Q | Ngày giao thợ thêu | Ngày giao cho thợ thêu |
 | R | Không cần thêu | Điền **`Có`** nếu đơn không cần thêu; để trống = cần thêu |
@@ -79,8 +87,12 @@ Trong project Vercel → **Settings → Environment Variables**:
 | `SHEETS_SYNC_TOKEN` | (tuỳ chọn) Chuỗi bí mật; nếu có thì bắt buộc header `Authorization: Bearer …` khớp |
 | `VITE_USE_SHEETS` | Đặt `true` để bật đồng bộ Sheet từ frontend |
 | `VITE_SHEETS_SYNC_TOKEN` | (tuỳ chọn) Cùng giá trị với `SHEETS_SYNC_TOKEN` nếu dùng |
+| `VITE_LOGIN_USERNAME` | (tuỳ chọn) Bật màn hình đăng nhập khi có đủ username + password |
+| `VITE_LOGIN_PASSWORD` | (tuỳ chọn) Mật khẩu đăng nhập frontend |
 
 Sau khi thêm biến → **Redeploy** để build lại (biến `VITE_*` được nhúng lúc build).
+
+Lưu ý bảo mật: `VITE_*` nằm trong bundle frontend, phù hợp để chặn truy cập nội bộ cơ bản. Không thay thế cơ chế auth server thật.
 
 ### 4) Chạy local có API Sheet
 `npm run dev` chỉ chạy Vite, không có `/api`. Dùng CLI Vercel: `npx vercel dev` (cần đăng nhập Vercel, biến môi trường lấy từ project hoặc file `.env.local`).

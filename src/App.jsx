@@ -1,11 +1,13 @@
 import { useState, useMemo, useEffect, useCallback, useRef, useLayoutEffect } from 'react'
 import * as XLSX from 'xlsx'
+import { APP_TABS, DEFAULT_STATUS, ORDER_STATUSES, STATUS_CLASS_MAP } from './config/appConfig'
 
 const STORAGE_KEY = 'tamanh_orders'
 const useSheets = import.meta.env.VITE_USE_SHEETS === 'true'
-
-const STATUS_OPTIONS = ['Mới', 'Đang xử lý', 'Đã giao', 'Hoàn thành', 'Huỷ']
-const STATUS_CLASS = { 'Mới': 'badge-new', 'Đang xử lý': 'badge-pending', 'Đã giao': 'badge-pending', 'Hoàn thành': 'badge-done', 'Huỷ': 'badge-cancel' }
+const LOGIN_STORAGE_KEY = 'tamanh_crm_login_ok'
+const AUTH_USERNAME = import.meta.env.VITE_LOGIN_USERNAME || ''
+const AUTH_PASSWORD = import.meta.env.VITE_LOGIN_PASSWORD || ''
+const authRequired = AUTH_USERNAME !== '' && AUTH_PASSWORD !== ''
 
 const EMPTY_ORDER = {
   ngayThang: '',
@@ -24,7 +26,7 @@ const EMPTY_ORDER = {
   ngayGiaoThoTheu: '',
   thoTheuTra: '',
   khongCanTheu: false,
-  trangThai: 'Mới',
+  trangThai: DEFAULT_STATUS,
 }
 
 function migrateOrder(o) {
@@ -111,7 +113,13 @@ export default function App() {
   const [form, setForm] = useState(EMPTY_ORDER)
   const [importMsg, setImportMsg] = useState('')
   const [selectedIds, setSelectedIds] = useState(/** @type {number[]} */ ([]))
-  const [bulkStatusChoice, setBulkStatusChoice] = useState(STATUS_OPTIONS[0])
+  const [bulkStatusChoice, setBulkStatusChoice] = useState(ORDER_STATUSES[0])
+  const [isAuthenticated, setIsAuthenticated] = useState(() => {
+    if (!authRequired) return true
+    return localStorage.getItem(LOGIN_STORAGE_KEY) === '1'
+  })
+  const [loginInput, setLoginInput] = useState({ username: '', password: '' })
+  const [loginError, setLoginError] = useState('')
   const headerSelectAllRef = useRef(null)
 
   const PER_PAGE = 15
@@ -407,7 +415,7 @@ export default function App() {
             ngayGiaoThoTheu: parseExcelDate(r['Ngày giao thợ thêu'] || r['ngayGiaoThoTheu'] || ''),
             thoTheuTra: parseExcelDate(r['Thợ thêu trả'] || r['thoTheuTra'] || ''),
             khongCanTheu: parseExcelBool(r['Không cần thêu'] ?? r['khongCanTheu']),
-            trangThai: r['Trang thái'] || r['Trạng thái'] || r['trangThai'] || 'Mới',
+            trangThai: r['Trang thái'] || r['Trạng thái'] || r['trangThai'] || DEFAULT_STATUS,
           }),
         ).filter(r => r.tenKH)
         await save([...imported, ...orders])
@@ -448,9 +456,15 @@ export default function App() {
     XLSX.writeFile(wb, `TamAnh_DonHang_${new Date().toLocaleDateString('vi-VN').replace(/\//g, '-')}.xlsx`)
   }
 
+  const isMayTab = tab === 'may-management'
+  const isTheuTab = tab === 'theu-management'
+  const isOrdersTab = tab === 'orders'
+
   const filtered = useMemo(() => {
     let list = orders
-    if (statusFilter !== 'Tất cả') list = list.filter(o => o.trangThai === statusFilter)
+    if (isMayTab) list = list.filter(o => o.trangThai === 'Gửi Thợ May')
+    if (isTheuTab) list = list.filter(o => o.trangThai === 'Gửi Thợ Thêu')
+    if (isOrdersTab && statusFilter !== 'Tất cả') list = list.filter(o => o.trangThai === statusFilter)
     if (search) {
       const q = search.toLowerCase()
       list = list.filter(
@@ -461,7 +475,7 @@ export default function App() {
       )
     }
     return list
-  }, [orders, search, statusFilter])
+  }, [orders, search, statusFilter, isMayTab, isTheuTab, isOrdersTab])
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PER_PAGE))
   const pageData = filtered.slice((page - 1) * PER_PAGE, page * PER_PAGE)
@@ -482,12 +496,12 @@ export default function App() {
   useEffect(() => {
     setPage(1)
     setSelectedIds([])
-  }, [search, statusFilter])
+  }, [search, statusFilter, tab])
 
   const stats = useMemo(() => {
     const total = orders.length
-    const done = orders.filter(o => o.trangThai === 'Hoàn thành').length
-    const pending = orders.filter(o => ['Mới', 'Đang xử lý', 'Đã giao'].includes(o.trangThai)).length
+    const done = orders.filter(o => ['Đã Nhận', 'Hoàn Đơn'].includes(o.trangThai)).length
+    const pending = orders.filter(o => !['Đã Nhận', 'Hoàn Đơn', 'Bỏ Cọc'].includes(o.trangThai)).length
     const revenue = orders.reduce((s, o) => {
       const v = parseFloat(String(o.thanhTien).replace(/[^\d.]/g, ''))
       return s + (isNaN(v) ? 0 : v)
@@ -541,18 +555,74 @@ export default function App() {
     return { may: may || '—', theu }
   }
 
+  function submitLogin(e) {
+    e.preventDefault()
+    if (!authRequired) {
+      setIsAuthenticated(true)
+      return
+    }
+    const ok = loginInput.username === AUTH_USERNAME && loginInput.password === AUTH_PASSWORD
+    if (!ok) {
+      setLoginError('Sai tên đăng nhập hoặc mật khẩu.')
+      return
+    }
+    localStorage.setItem(LOGIN_STORAGE_KEY, '1')
+    setIsAuthenticated(true)
+    setLoginError('')
+    setLoginInput({ username: '', password: '' })
+  }
+
+  function logout() {
+    localStorage.removeItem(LOGIN_STORAGE_KEY)
+    setIsAuthenticated(false)
+  }
+
+  if (!isAuthenticated) {
+    return (
+      <div className="auth-page">
+        <form className="auth-card" onSubmit={submitLogin}>
+          <h2>Đăng nhập CRM</h2>
+          <p>Dùng tài khoản cấu hình trong file `.env` để vào hệ thống.</p>
+          <label>
+            Tên đăng nhập
+            <input
+              value={loginInput.username}
+              onChange={e => setLoginInput(v => ({ ...v, username: e.target.value }))}
+              autoComplete="username"
+              required
+            />
+          </label>
+          <label>
+            Mật khẩu
+            <input
+              type="password"
+              value={loginInput.password}
+              onChange={e => setLoginInput(v => ({ ...v, password: e.target.value }))}
+              autoComplete="current-password"
+              required
+            />
+          </label>
+          {loginError && <div className="auth-error">{loginError}</div>}
+          <button type="submit" className="btn btn-primary btn-touch auth-submit">Đăng nhập</button>
+        </form>
+      </div>
+    )
+  }
+
   return (
     <div className="layout">
       <aside className="sidebar">
         <div className="sidebar-logo">
           <h1>Tâm Anh</h1>
           <p>Quản lý đơn hàng{useSheets ? ' · Google Sheet' : ''}</p>
+          {authRequired && (
+            <button type="button" className="btn btn-sm sidebar-logout" onClick={logout}>
+              Đăng xuất
+            </button>
+          )}
         </div>
         <nav className="sidebar-nav">
-          {[
-            { id: 'orders', icon: '', label: 'Đơn hàng' },
-            { id: 'import', icon: '', label: 'Nhập dữ liệu' },
-          ].map(item => (
+          {APP_TABS.map(item => (
             <button
               key={item.id}
               type="button"
@@ -570,7 +640,7 @@ export default function App() {
         {syncing && <div className="banner banner-muted">Đang đồng bộ Google Sheet…</div>}
         {importMsg && <div className="banner banner-success">{importMsg}</div>}
 
-        {tab === 'orders' && (
+        {(tab === 'orders' || tab === 'may-management' || tab === 'theu-management') && (
           <>
             {sheetLoading && (
               <div className="page-header muted">
@@ -578,8 +648,16 @@ export default function App() {
               </div>
             )}
             <div className="page-header" style={{ display: sheetLoading ? 'none' : undefined }}>
-              <h2>Danh sách đơn hàng</h2>
-              <p>Quản lý đơn hàng may và thêu — chọn nhiều đơn để thao tác hàng loạt</p>
+              <h2>
+                {isMayTab ? 'Quản lý may' : isTheuTab ? 'Quản lý thêu' : 'Danh sách đơn hàng'}
+              </h2>
+              <p>
+                {isMayTab
+                  ? 'Danh sách đơn có trạng thái "Gửi Thợ May"'
+                  : isTheuTab
+                    ? 'Danh sách đơn có trạng thái "Gửi Thợ Thêu"'
+                    : 'Quản lý đơn hàng may và thêu — chọn nhiều đơn để thao tác hàng loạt'}
+              </p>
             </div>
 
             <div className="stats-row" style={{ display: sheetLoading ? 'none' : undefined }}>
@@ -592,7 +670,7 @@ export default function App() {
                 <div className="stat-val">{stats.pending}</div>
               </div>
               <div className="stat-card stat-green">
-                <div className="stat-label">Hoàn thành</div>
+                <div className="stat-label">Hoàn tất</div>
                 <div className="stat-val">{stats.done}</div>
               </div>
               <div className="stat-card">
@@ -603,21 +681,23 @@ export default function App() {
               </div>
             </div>
 
-            <div className="filter-chips" style={{ display: sheetLoading ? 'none' : undefined }}>
-              {['Tất cả', ...STATUS_OPTIONS].map(s => (
-                <button
-                  key={s}
-                  type="button"
-                  className={`chip ${statusFilter === s ? 'active' : ''}`}
-                  onClick={() => {
-                    setStatusFilter(s)
-                    setPage(1)
-                  }}
-                >
-                  {s}
-                </button>
-              ))}
-            </div>
+            {isOrdersTab && (
+              <div className="filter-chips" style={{ display: sheetLoading ? 'none' : undefined }}>
+                {['Tất cả', ...ORDER_STATUSES].map(s => (
+                  <button
+                    key={s}
+                    type="button"
+                    className={`chip ${statusFilter === s ? 'active' : ''}`}
+                    onClick={() => {
+                      setStatusFilter(s)
+                      setPage(1)
+                    }}
+                  >
+                    {s}
+                  </button>
+                ))}
+              </div>
+            )}
 
             <div className="toolbar toolbar-wrap" style={{ display: sheetLoading ? 'none' : undefined }}>
               <div className="toolbar-search">
@@ -634,9 +714,11 @@ export default function App() {
               <button type="button" className="btn btn-touch" onClick={exportXLSX}>
                 Xuất Excel
               </button>
-              <button type="button" className="btn btn-primary btn-touch" onClick={openCreate}>
-                + Lên đơn
-              </button>
+              {isOrdersTab && (
+                <button type="button" className="btn btn-primary btn-touch" onClick={openCreate}>
+                  + Lên đơn
+                </button>
+              )}
             </div>
 
             {selectedIds.length > 0 && (
@@ -660,7 +742,7 @@ export default function App() {
                       value={bulkStatusChoice}
                       onChange={e => setBulkStatusChoice(e.target.value)}
                     >
-                      {STATUS_OPTIONS.map(s => (
+                      {ORDER_STATUSES.map(s => (
                         <option key={s} value={s}>
                           {s}
                         </option>
@@ -749,7 +831,7 @@ export default function App() {
                           </td>
                           <td className="td-muted">{fmtDate(o.ngayGuiHang)}</td>
                           <td>
-                            <span className={`badge ${STATUS_CLASS[o.trangThai] || 'badge-new'}`}>{o.trangThai || 'Mới'}</span>
+                            <span className={`badge ${STATUS_CLASS_MAP[o.trangThai] || 'badge-new'}`}>{o.trangThai || DEFAULT_STATUS}</span>
                             {o.khongCanTheu && (
                               <span className="badge badge-muted" style={{ marginLeft: 6 }}>
                                 Không thêu
@@ -803,7 +885,7 @@ export default function App() {
                       <div className="order-card-top">
                         <label className="order-card-check">
                           <input type="checkbox" checked={selectedIds.includes(o.id)} onChange={() => toggleSelect(o.id)} />
-                          <span className={`badge ${STATUS_CLASS[o.trangThai] || 'badge-new'}`}>{o.trangThai || 'Mới'}</span>
+                          <span className={`badge ${STATUS_CLASS_MAP[o.trangThai] || 'badge-new'}`}>{o.trangThai || DEFAULT_STATUS}</span>
                           {o.khongCanTheu && <span className="badge badge-muted">Không thêu</span>}
                         </label>
                         <div className="order-card-date">{fmtDate(o.ngayDat) || fmtDate(o.ngayThang)}</div>
@@ -952,7 +1034,7 @@ export default function App() {
                   <div className="form-group">
                     <label>Trạng thái</label>
                     <select value={form.trangThai} onChange={e => setForm(f => ({ ...f, trangThai: e.target.value }))}>
-                      {STATUS_OPTIONS.map(s => (
+                      {ORDER_STATUSES.map(s => (
                         <option key={s} value={s}>
                           {s}
                         </option>
@@ -1148,7 +1230,7 @@ export default function App() {
                   <div className="form-group full">
                     <label>Trạng thái</label>
                     <select value={form.trangThai} onChange={e => setForm(f => ({ ...f, trangThai: e.target.value }))}>
-                      {STATUS_OPTIONS.map(s => (
+                      {ORDER_STATUSES.map(s => (
                         <option key={s} value={s}>
                           {s}
                         </option>

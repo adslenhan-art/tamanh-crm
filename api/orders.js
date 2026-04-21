@@ -1,5 +1,6 @@
 const { google } = require('googleapis')
 
+/** 15 cột gốc + 3 cột mới (giữ thứ tự cũ để Sheet cũ vẫn đọc được). */
 const HEADER_ROW = [
   'id',
   'Ngày tháng',
@@ -16,7 +17,13 @@ const HEADER_ROW = [
   'Giao thợ thêu',
   'Thợ thêu trả',
   'Trạng thái',
+  'Ngày giao thợ may',
+  'Ngày giao thợ thêu',
+  'Không cần thêu',
 ]
+
+const COL_LAST = 'R'
+const COL_COUNT = HEADER_ROW.length
 
 function quoteSheet(name) {
   const safe = String(name || 'Sheet1').replace(/'/g, "''")
@@ -54,8 +61,20 @@ function checkToken(req, res) {
   return true
 }
 
+function padRow(row) {
+  const r = row || []
+  return [...r, ...Array(COL_COUNT - r.length).fill('')]
+}
+
+function parseKhongCanTheu(v) {
+  if (v === true || v === false) return v
+  const s = String(v || '').trim().toLowerCase()
+  return s === 'có' || s === 'co' || s === 'x' || s === '1' || s === 'true' || s === 'yes'
+}
+
 function rowToOrder(row) {
   if (!row || !row.length) return null
+  const p = padRow(row)
   const [
     id,
     ngayThang,
@@ -72,7 +91,10 @@ function rowToOrder(row) {
     giaoThoTheu,
     thoTheuTra,
     trangThai,
-  ] = row
+    ngayGiaoThoMay,
+    ngayGiaoThoTheu,
+    khongCanTheuCell,
+  ] = p
   const name = String(tenKH || '').trim()
   if (!name) return null
   const idNum = Number(id)
@@ -92,10 +114,14 @@ function rowToOrder(row) {
     giaoThoTheu: giaoThoTheu != null ? String(giaoThoTheu) : '',
     thoTheuTra: thoTheuTra != null ? String(thoTheuTra) : '',
     trangThai: trangThai != null ? String(trangThai) : 'Mới',
+    ngayGiaoThoMay: ngayGiaoThoMay != null ? String(ngayGiaoThoMay) : '',
+    ngayGiaoThoTheu: ngayGiaoThoTheu != null ? String(ngayGiaoThoTheu) : '',
+    khongCanTheu: parseKhongCanTheu(khongCanTheuCell),
   }
 }
 
 function orderToRow(o) {
+  const k = o.khongCanTheu === true ? 'Có' : ''
   return [
     o.id,
     o.ngayThang ?? '',
@@ -112,6 +138,9 @@ function orderToRow(o) {
     o.giaoThoTheu ?? '',
     o.thoTheuTra ?? '',
     o.trangThai ?? 'Mới',
+    o.ngayGiaoThoMay ?? '',
+    o.ngayGiaoThoTheu ?? '',
+    k,
   ]
 }
 
@@ -148,12 +177,14 @@ module.exports = async function handler(req, res) {
   }
 
   const sheets = google.sheets({ version: 'v4', auth })
+  const wideRange = `${rangePrefix}A1:${COL_LAST}50000`
+  const dataRange = `${rangePrefix}A2:${COL_LAST}50000`
 
   if (req.method === 'GET') {
     try {
       const { data } = await sheets.spreadsheets.values.get({
         spreadsheetId,
-        range: `${rangePrefix}A2:O50000`,
+        range: dataRange,
         majorDimension: 'ROWS',
       })
       const rows = data.values || []
@@ -205,7 +236,7 @@ module.exports = async function handler(req, res) {
     try {
       await sheets.spreadsheets.values.clear({
         spreadsheetId,
-        range: `${rangePrefix}A1:O50000`,
+        range: wideRange,
       })
       await sheets.spreadsheets.values.update({
         spreadsheetId,

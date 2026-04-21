@@ -40,6 +40,8 @@
 3. **Chia sẻ** Sheet → thêm email service account (dạng `...@...gserviceaccount.com`) với quyền **Biên tập viên**.
 4. Copy **ID** trong URL: `https://docs.google.com/spreadsheets/d/`**`PASTE_ID_HERE`**`/edit`
 
+API sẽ ghi **18 cột** (15 cột gốc + `Ngày giao thợ may`, `Ngày giao thợ thêu`, `Không cần thêu`). Sheet cũ chỉ có 15 cột vẫn đọc được; lần lưu sau sẽ mở rộng đủ cột.
+
 ### 3) Biến môi trường trên Vercel
 Trong project Vercel → **Settings → Environment Variables**:
 

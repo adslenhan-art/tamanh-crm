@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react'
+import { useState, useMemo, useEffect, useCallback, useRef, useLayoutEffect } from 'react'
 import * as XLSX from 'xlsx'
 
 const STORAGE_KEY = 'tamanh_orders'
@@ -8,9 +8,45 @@ const STATUS_OPTIONS = ['Mới', 'Đang xử lý', 'Đã giao', 'Hoàn thành', 
 const STATUS_CLASS = { 'Mới': 'badge-new', 'Đang xử lý': 'badge-pending', 'Đã giao': 'badge-pending', 'Hoàn thành': 'badge-done', 'Huỷ': 'badge-cancel' }
 
 const EMPTY_ORDER = {
-  ngayThang: '', tenKH: '', soDienThoai: '', sanPham: '',
-  thanhTien: '', tienCoc: '', conLai: '', ngayDat: '',
-  ngayGuiHang: '', giaoThoMay: '', thoMayTra: '', giaoThoTheu: '', thoTheuTra: '', trangThai: 'Mới'
+  ngayThang: '',
+  tenKH: '',
+  soDienThoai: '',
+  sanPham: '',
+  thanhTien: '',
+  tienCoc: '',
+  conLai: '',
+  ngayDat: '',
+  ngayGuiHang: '',
+  giaoThoMay: '',
+  ngayGiaoThoMay: '',
+  thoMayTra: '',
+  giaoThoTheu: '',
+  ngayGiaoThoTheu: '',
+  thoTheuTra: '',
+  khongCanTheu: false,
+  trangThai: 'Mới',
+}
+
+function migrateOrder(o) {
+  if (!o || typeof o !== 'object') return { ...EMPTY_ORDER }
+  const k = o.khongCanTheu
+  const khongCanTheu =
+    k === true ||
+    k === 'Có' ||
+    String(k || '').trim().toLowerCase() === 'có' ||
+    String(k || '').trim().toLowerCase() === 'co'
+  return {
+    ...EMPTY_ORDER,
+    ...o,
+    khongCanTheu,
+    ngayGiaoThoMay: o.ngayGiaoThoMay ?? '',
+    ngayGiaoThoTheu: o.ngayGiaoThoTheu ?? '',
+  }
+}
+
+function migrateOrdersList(list) {
+  if (!Array.isArray(list)) return []
+  return list.map(migrateOrder)
 }
 
 function fmtDate(d) {
@@ -21,7 +57,7 @@ function fmtDate(d) {
 
 function fmtMoney(v) {
   if (!v && v !== 0) return ''
-  const n = typeof v === 'string' ? parseFloat(v.replace(/,/g,'')) : v
+  const n = typeof v === 'string' ? parseFloat(v.replace(/,/g, '')) : v
   if (isNaN(n)) return v
   return n.toLocaleString('vi-VN') + '₫'
 }
@@ -36,6 +72,11 @@ function parseExcelDate(v) {
   return String(v)
 }
 
+function parseExcelBool(v) {
+  const s = String(v ?? '').trim().toLowerCase()
+  return s === 'có' || s === 'co' || s === 'x' || s === '1' || s === 'true' || s === 'yes'
+}
+
 function sheetsApiHeaders() {
   const h = { Accept: 'application/json' }
   const t = import.meta.env.VITE_SHEETS_SYNC_TOKEN
@@ -43,11 +84,18 @@ function sheetsApiHeaders() {
   return h
 }
 
+/** @typedef {'create'|'assignMay'|'assignTheu'|'fullEdit'|'bulkStatus'} ModalMode */
+
 export default function App() {
   const [tab, setTab] = useState('orders')
   const [orders, setOrders] = useState(() => {
     if (useSheets) return []
-    try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]') } catch { return [] }
+    try {
+      const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]')
+      return migrateOrdersList(raw)
+    } catch {
+      return []
+    }
   })
   const [sheetLoading, setSheetLoading] = useState(useSheets)
   const [sheetError, setSheetError] = useState('')
@@ -56,12 +104,23 @@ export default function App() {
   const [statusFilter, setStatusFilter] = useState('Tất cả')
   const [page, setPage] = useState(1)
   const [showModal, setShowModal] = useState(false)
-  const [editOrder, setEditOrder] = useState(null)
+  /** @type {[ModalMode, function]} */
+  const [modalMode, setModalMode] = useState(/** @type {ModalMode} */ ('create'))
+  const [activeEditId, setActiveEditId] = useState(/** @type {number|null} */ (null))
+  const [bulkIds, setBulkIds] = useState(/** @type {number[]|null} */ (null))
   const [form, setForm] = useState(EMPTY_ORDER)
-  const [showImport, setShowImport] = useState(false)
   const [importMsg, setImportMsg] = useState('')
+  const [selectedIds, setSelectedIds] = useState(/** @type {number[]} */ ([]))
+  const [bulkStatusChoice, setBulkStatusChoice] = useState(STATUS_OPTIONS[0])
+  const headerSelectAllRef = useRef(null)
 
   const PER_PAGE = 15
+
+  const closeModal = useCallback(() => {
+    setShowModal(false)
+    setBulkIds(null)
+    setActiveEditId(null)
+  }, [])
 
   useEffect(() => {
     if (!useSheets) return
@@ -73,20 +132,23 @@ export default function App() {
         const res = await fetch('/api/orders', { headers: sheetsApiHeaders() })
         const j = await res.json().catch(() => ({}))
         if (!res.ok) throw new Error(j.error || res.statusText)
-        if (!cancelled) setOrders(Array.isArray(j.orders) ? j.orders : [])
+        if (!cancelled) setOrders(migrateOrdersList(j.orders))
       } catch (e) {
         if (!cancelled) setSheetError(e.message || String(e))
       } finally {
         if (!cancelled) setSheetLoading(false)
       }
     })()
-    return () => { cancelled = true }
+    return () => {
+      cancelled = true
+    }
   }, [])
 
   async function save(data) {
+    const normalized = migrateOrdersList(data)
     if (!useSheets) {
-      setOrders(data)
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(data))
+      setOrders(normalized)
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized))
       return
     }
     setSyncing(true)
@@ -95,11 +157,11 @@ export default function App() {
       const res = await fetch('/api/orders', {
         method: 'POST',
         headers: { ...sheetsApiHeaders(), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ orders: data }),
+        body: JSON.stringify({ orders: normalized }),
       })
       const j = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(j.error || res.statusText)
-      setOrders(data)
+      setOrders(normalized)
     } catch (e) {
       const msg = e.message || String(e)
       setSheetError(msg)
@@ -109,28 +171,187 @@ export default function App() {
     }
   }
 
-  function openAdd() {
+  function openCreate() {
+    setModalMode('create')
+    setActiveEditId(null)
+    setBulkIds(null)
     setForm({ ...EMPTY_ORDER, ngayDat: new Date().toISOString().split('T')[0] })
-    setEditOrder(null)
     setShowModal(true)
   }
 
-  function openEdit(o) {
-    setForm({ ...o })
-    setEditOrder(o.id)
+  function openFullEdit(o) {
+    setModalMode('fullEdit')
+    setActiveEditId(o.id)
+    setBulkIds(null)
+    setForm(migrateOrder(o))
+    setShowModal(true)
+  }
+
+  function openAssignMay(o) {
+    setModalMode('assignMay')
+    setActiveEditId(o.id)
+    setBulkIds(null)
+    const m = migrateOrder(o)
+    setForm({
+      ...EMPTY_ORDER,
+      giaoThoMay: m.giaoThoMay,
+      ngayGiaoThoMay: m.ngayGiaoThoMay,
+      thoMayTra: m.thoMayTra,
+      ngayGuiHang: m.ngayGuiHang,
+    })
+    setShowModal(true)
+  }
+
+  function openAssignTheu(o) {
+    if (o.khongCanTheu) {
+      alert('Đơn đánh dấu không cần thêu — không mở form giao thợ thêu.')
+      return
+    }
+    setModalMode('assignTheu')
+    setActiveEditId(o.id)
+    setBulkIds(null)
+    const m = migrateOrder(o)
+    setForm({
+      ...EMPTY_ORDER,
+      giaoThoTheu: m.giaoThoTheu,
+      ngayGiaoThoTheu: m.ngayGiaoThoTheu,
+      thoTheuTra: m.thoTheuTra,
+    })
+    setShowModal(true)
+  }
+
+  function openBulkAssignMay() {
+    if (!selectedIds.length) return
+    setModalMode('assignMay')
+    setActiveEditId(null)
+    setBulkIds([...selectedIds])
+    setForm({
+      ...EMPTY_ORDER,
+      giaoThoMay: '',
+      ngayGiaoThoMay: new Date().toISOString().split('T')[0],
+      thoMayTra: '',
+      ngayGuiHang: '',
+    })
+    setShowModal(true)
+  }
+
+  function openBulkAssignTheu() {
+    const ids = selectedIds.filter(id => {
+      const o = orders.find(x => x.id === id)
+      return o && !o.khongCanTheu
+    })
+    if (!ids.length) {
+      alert('Chọn ít nhất một đơn cần thêu (bỏ qua đơn “không cần thêu”).')
+      return
+    }
+    setModalMode('assignTheu')
+    setActiveEditId(null)
+    setBulkIds(ids)
+    setForm({
+      ...EMPTY_ORDER,
+      giaoThoTheu: '',
+      ngayGiaoThoTheu: new Date().toISOString().split('T')[0],
+      thoTheuTra: '',
+    })
+    setShowModal(true)
+  }
+
+  function openBulkStatusModal() {
+    if (!selectedIds.length) return
+    setModalMode('bulkStatus')
+    setActiveEditId(null)
+    setBulkIds([...selectedIds])
+    setForm({ ...EMPTY_ORDER, trangThai: bulkStatusChoice })
     setShowModal(true)
   }
 
   async function submitForm() {
-    if (!form.tenKH.trim()) { alert('Vui lòng nhập tên khách hàng'); return }
-    const next = editOrder !== null
-      ? orders.map(o => o.id === editOrder ? { ...form, id: editOrder } : o)
-      : [{ ...form, id: Date.now() }, ...orders]
     try {
-      await save(next)
-      setShowModal(false)
+      if (modalMode === 'create') {
+        if (!form.tenKH.trim()) {
+          alert('Vui lòng nhập tên khách hàng')
+          return
+        }
+        const row = { ...form, id: Date.now() }
+        await save([migrateOrder(row), ...orders])
+        closeModal()
+        return
+      }
+
+      if (modalMode === 'fullEdit') {
+        if (!form.tenKH.trim()) {
+          alert('Vui lòng nhập tên khách hàng')
+          return
+        }
+        if (activeEditId == null) return
+        const next = orders.map(o => (o.id === activeEditId ? migrateOrder({ ...form, id: activeEditId }) : o))
+        await save(next)
+        closeModal()
+        return
+      }
+
+      if (modalMode === 'assignMay') {
+        const patch = {
+          giaoThoMay: form.giaoThoMay,
+          ngayGiaoThoMay: form.ngayGiaoThoMay,
+          thoMayTra: form.thoMayTra,
+          ngayGuiHang: form.ngayGuiHang,
+        }
+        if (bulkIds && bulkIds.length) {
+          const set = new Set(bulkIds)
+          const next = orders.map(o => (set.has(o.id) ? migrateOrder({ ...o, ...patch }) : o))
+          await save(next)
+          setSelectedIds([])
+        } else if (activeEditId != null) {
+          const next = orders.map(o =>
+            o.id === activeEditId ? migrateOrder({ ...o, ...patch }) : o,
+          )
+          await save(next)
+        }
+        closeModal()
+        return
+      }
+
+      if (modalMode === 'assignTheu') {
+        const patch = {
+          giaoThoTheu: form.giaoThoTheu,
+          ngayGiaoThoTheu: form.ngayGiaoThoTheu,
+          thoTheuTra: form.thoTheuTra,
+        }
+        if (bulkIds && bulkIds.length) {
+          const set = new Set(bulkIds)
+          const next = orders.map(o =>
+            set.has(o.id) && !o.khongCanTheu ? migrateOrder({ ...o, ...patch }) : o,
+          )
+          await save(next)
+          setSelectedIds([])
+        } else if (activeEditId != null) {
+          const o0 = orders.find(o => o.id === activeEditId)
+          if (o0?.khongCanTheu) {
+            alert('Đơn không cần thêu.')
+            return
+          }
+          const next = orders.map(o =>
+            o.id === activeEditId ? migrateOrder({ ...o, ...patch }) : o,
+          )
+          await save(next)
+        }
+        closeModal()
+        return
+      }
+
+      if (modalMode === 'bulkStatus') {
+        if (!bulkIds?.length) return
+        const set = new Set(bulkIds)
+        const st = form.trangThai
+        const next = orders.map(o => (set.has(o.id) ? migrateOrder({ ...o, trangThai: st }) : o))
+        await save(next)
+        setSelectedIds([])
+        closeModal()
+        return
+      }
     } catch {
-      alert('Không lưu được lên Google Sheet. Kiểm tra thông báo lỗi trên trang.')
+      alert('Không lưu được. Kiểm tra thông báo lỗi trên trang (hoặc Google Sheet).')
     }
   }
 
@@ -138,9 +359,24 @@ export default function App() {
     if (!confirm('Xoá đơn hàng này?')) return
     try {
       await save(orders.filter(o => o.id !== id))
+      setSelectedIds(prev => prev.filter(x => x !== id))
     } catch {
-      alert('Không cập nhật được Sheet.')
+      alert('Không cập nhật được dữ liệu.')
     }
+  }
+
+  function toggleSelect(id) {
+    setSelectedIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]))
+  }
+
+  function selectAllOnPage(ids) {
+    const allSelected = ids.length && ids.every(id => selectedIds.includes(id))
+    if (allSelected) setSelectedIds(prev => prev.filter(id => !ids.includes(id)))
+    else setSelectedIds(prev => [...new Set([...prev, ...ids])])
+  }
+
+  function clearSelection() {
+    setSelectedIds([])
   }
 
   function handleImport(e) {
@@ -152,47 +388,64 @@ export default function App() {
         const wb = XLSX.read(evt.target.result, { type: 'array' })
         const ws = wb.Sheets[wb.SheetNames[0]]
         const rows = XLSX.utils.sheet_to_json(ws, { defval: '' })
-        const imported = rows.map((r, i) => ({
-          id: Date.now() + i,
-          ngayThang: parseExcelDate(r['Ngày tháng'] || r['ngayThang'] || ''),
-          tenKH: r['Tên KH'] || r['tenKH'] || '',
-          soDienThoai: String(r['Số điện thoại '] || r['Số điện thoại'] || r['soDienThoai'] || ''),
-          sanPham: r['Sản phẩm'] || r['sanPham'] || '',
-          thanhTien: r['Thành tiền'] || r['thanhTien'] || '',
-          tienCoc: r['Tiền cọc'] || r['tienCoc'] || '',
-          conLai: r['Còn lại'] || r['conLai'] || '',
-          ngayDat: parseExcelDate(r['Ngày đặt'] || r['ngayDat'] || ''),
-          ngayGuiHang: parseExcelDate(r['Ngày gửi hàng'] || r['ngayGuiHang'] || ''),
-          giaoThoMay: r['Giao thợ may'] || r['giaoThoMay'] || '',
-          thoMayTra: r['Thợ may trả'] || r['thoMayTra'] || '',
-          giaoThoTheu: r['Giao thợ thêu'] || r['giaoThoTheu'] || '',
-          thoTheuTra: r['Thợ thêu trả'] || r['thoTheuTra'] || '',
-          trangThai: r['Trang thái'] || r['Trạng thái'] || r['trangThai'] || 'Mới',
-        })).filter(r => r.tenKH)
+        const imported = rows.map((r, i) =>
+          migrateOrder({
+            id: Date.now() + i,
+            ngayThang: parseExcelDate(r['Ngày tháng'] || r['ngayThang'] || ''),
+            tenKH: r['Tên KH'] || r['tenKH'] || '',
+            soDienThoai: String(r['Số điện thoại '] || r['Số điện thoại'] || r['soDienThoai'] || ''),
+            sanPham: r['Sản phẩm'] || r['sanPham'] || '',
+            thanhTien: r['Thành tiền'] || r['thanhTien'] || '',
+            tienCoc: r['Tiền cọc'] || r['tienCoc'] || '',
+            conLai: r['Còn lại'] || r['conLai'] || '',
+            ngayDat: parseExcelDate(r['Ngày đặt'] || r['ngayDat'] || ''),
+            ngayGuiHang: parseExcelDate(r['Ngày gửi hàng'] || r['ngayGuiHang'] || ''),
+            giaoThoMay: r['Giao thợ may'] || r['giaoThoMay'] || '',
+            ngayGiaoThoMay: parseExcelDate(r['Ngày giao thợ may'] || r['ngayGiaoThoMay'] || ''),
+            thoMayTra: parseExcelDate(r['Thợ may trả'] || r['thoMayTra'] || ''),
+            giaoThoTheu: r['Giao thợ thêu'] || r['giaoThoTheu'] || '',
+            ngayGiaoThoTheu: parseExcelDate(r['Ngày giao thợ thêu'] || r['ngayGiaoThoTheu'] || ''),
+            thoTheuTra: parseExcelDate(r['Thợ thêu trả'] || r['thoTheuTra'] || ''),
+            khongCanTheu: parseExcelBool(r['Không cần thêu'] ?? r['khongCanTheu']),
+            trangThai: r['Trang thái'] || r['Trạng thái'] || r['trangThai'] || 'Mới',
+          }),
+        ).filter(r => r.tenKH)
         await save([...imported, ...orders])
-        setImportMsg(`✓ Đã nhập ${imported.length} đơn hàng`)
+        setImportMsg(`Đã nhập ${imported.length} đơn hàng`)
         setTimeout(() => setImportMsg(''), 4000)
-        setShowImport(false)
         setTab('orders')
       } catch (err) {
-        alert('Lỗi đọc file hoặc đồng bộ Sheet: ' + err.message)
+        alert('Lỗi đọc file hoặc đồng bộ: ' + err.message)
       }
     }
     reader.readAsArrayBuffer(file)
+    e.target.value = ''
   }
 
   function exportXLSX() {
     const data = filtered.map(o => ({
-      'Ngày tháng': o.ngayThang, 'Tên KH': o.tenKH, 'Số điện thoại': o.soDienThoai,
-      'Sản phẩm': o.sanPham, 'Thành tiền': o.thanhTien, 'Tiền cọc': o.tienCoc,
-      'Còn lại': o.conLai, 'Ngày đặt': o.ngayDat, 'Ngày gửi hàng': o.ngayGuiHang,
-      'Giao thợ may': o.giaoThoMay, 'Thợ may trả': o.thoMayTra,
-      'Giao thợ thêu': o.giaoThoTheu, 'Thợ thêu trả': o.thoTheuTra, 'Trạng thái': o.trangThai
+      'Ngày tháng': o.ngayThang,
+      'Tên KH': o.tenKH,
+      'Số điện thoại': o.soDienThoai,
+      'Sản phẩm': o.sanPham,
+      'Thành tiền': o.thanhTien,
+      'Tiền cọc': o.tienCoc,
+      'Còn lại': o.conLai,
+      'Ngày đặt': o.ngayDat,
+      'Ngày gửi hàng': o.ngayGuiHang,
+      'Giao thợ may': o.giaoThoMay,
+      'Ngày giao thợ may': o.ngayGiaoThoMay,
+      'Thợ may trả': o.thoMayTra,
+      'Giao thợ thêu': o.giaoThoTheu,
+      'Ngày giao thợ thêu': o.ngayGiaoThoTheu,
+      'Thợ thêu trả': o.thoTheuTra,
+      'Không cần thêu': o.khongCanTheu ? 'Có' : '',
+      'Trạng thái': o.trangThai,
     }))
     const ws = XLSX.utils.json_to_sheet(data)
     const wb = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(wb, ws, 'Đơn Hàng')
-    XLSX.writeFile(wb, `TamAnh_DonHang_${new Date().toLocaleDateString('vi-VN').replace(/\//g,'-')}.xlsx`)
+    XLSX.writeFile(wb, `TamAnh_DonHang_${new Date().toLocaleDateString('vi-VN').replace(/\//g, '-')}.xlsx`)
   }
 
   const filtered = useMemo(() => {
@@ -200,10 +453,11 @@ export default function App() {
     if (statusFilter !== 'Tất cả') list = list.filter(o => o.trangThai === statusFilter)
     if (search) {
       const q = search.toLowerCase()
-      list = list.filter(o =>
-        (o.tenKH||'').toLowerCase().includes(q) ||
-        (o.soDienThoai||'').includes(q) ||
-        (o.sanPham||'').toLowerCase().includes(q)
+      list = list.filter(
+        o =>
+          (o.tenKH || '').toLowerCase().includes(q) ||
+          (o.soDienThoai || '').includes(q) ||
+          (o.sanPham || '').toLowerCase().includes(q),
       )
     }
     return list
@@ -211,6 +465,24 @@ export default function App() {
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PER_PAGE))
   const pageData = filtered.slice((page - 1) * PER_PAGE, page * PER_PAGE)
+  const pageIds = pageData.map(o => o.id)
+  const allPageSelected = pageIds.length > 0 && pageIds.every(id => selectedIds.includes(id))
+  const somePageSelected = pageIds.some(id => selectedIds.includes(id))
+
+  useLayoutEffect(() => {
+    const el = headerSelectAllRef.current
+    if (el) el.indeterminate = somePageSelected && !allPageSelected
+  }, [somePageSelected, allPageSelected])
+
+  const selectedNeedTheu = selectedIds.filter(id => {
+    const o = orders.find(x => x.id === id)
+    return o && !o.khongCanTheu
+  }).length
+
+  useEffect(() => {
+    setPage(1)
+    setSelectedIds([])
+  }, [search, statusFilter])
 
   const stats = useMemo(() => {
     const total = orders.length
@@ -223,20 +495,70 @@ export default function App() {
     return { total, done, pending, revenue }
   }, [orders])
 
+  function modalTitle() {
+    if (modalMode === 'create') return 'Lên đơn'
+    if (modalMode === 'fullEdit') return 'Sửa đầy đủ'
+    if (modalMode === 'assignMay') return bulkIds?.length ? `Giao thợ may (${bulkIds.length} đơn)` : 'Giao thợ may'
+    if (modalMode === 'assignTheu') return bulkIds?.length ? `Giao thợ thêu (${bulkIds.length} đơn)` : 'Giao thợ thêu'
+    if (modalMode === 'bulkStatus') return `Đổi trạng thái (${bulkIds?.length || 0} đơn)`
+    return ''
+  }
+
+  function renderRowActions(o) {
+    return (
+      <div className="row-actions">
+        <button type="button" className="btn btn-sm btn-touch" onClick={() => openFullEdit(o)}>
+          Sửa đủ
+        </button>
+        <button type="button" className="btn btn-sm btn-touch" onClick={() => openAssignMay(o)}>
+          Giao may
+        </button>
+        <button
+          type="button"
+          className="btn btn-sm btn-touch"
+          disabled={!!o.khongCanTheu}
+          title={o.khongCanTheu ? 'Đơn không cần thêu' : ''}
+          onClick={() => openAssignTheu(o)}
+        >
+          Giao thêu
+        </button>
+        <button type="button" className="btn btn-sm btn-touch btn-danger-text" onClick={() => deleteOrder(o.id)}>
+          Xoá
+        </button>
+      </div>
+    )
+  }
+
+  function orderSummaryLines(o) {
+    const may = [o.giaoThoMay, o.ngayGiaoThoMay && fmtDate(o.ngayGiaoThoMay), o.thoMayTra && fmtDate(o.thoMayTra)]
+      .filter(Boolean)
+      .join(' · ')
+    const theu = o.khongCanTheu
+      ? 'Không thêu'
+      : [o.giaoThoTheu, o.ngayGiaoThoTheu && fmtDate(o.ngayGiaoThoTheu), o.thoTheuTra && fmtDate(o.thoTheuTra)]
+          .filter(Boolean)
+          .join(' · ') || '—'
+    return { may: may || '—', theu }
+  }
+
   return (
     <div className="layout">
       <aside className="sidebar">
         <div className="sidebar-logo">
-          <h1>✦ Tâm Anh</h1>
+          <h1>Tâm Anh</h1>
           <p>Quản lý đơn hàng{useSheets ? ' · Google Sheet' : ''}</p>
         </div>
         <nav className="sidebar-nav">
           {[
-            { id: 'orders', icon: '📋', label: 'Đơn hàng' },
-            { id: 'import', icon: '📥', label: 'Nhập dữ liệu' },
+            { id: 'orders', icon: '', label: 'Đơn hàng' },
+            { id: 'import', icon: '', label: 'Nhập dữ liệu' },
           ].map(item => (
-            <button key={item.id} className={`nav-item ${tab === item.id ? 'active' : ''}`} onClick={() => setTab(item.id)}>
-              <span className="nav-icon">{item.icon}</span>
+            <button
+              key={item.id}
+              type="button"
+              className={`nav-item ${tab === item.id ? 'active' : ''}`}
+              onClick={() => setTab(item.id)}
+            >
               {item.label}
             </button>
           ))}
@@ -244,32 +566,20 @@ export default function App() {
       </aside>
 
       <main className="main">
-        {sheetError && (
-          <div style={{ background: 'rgba(220, 53, 69, 0.12)', color: 'var(--red)', padding: '10px 16px', borderRadius: 8, marginBottom: 16, fontSize: 13.5, fontWeight: 500 }}>
-            {sheetError}
-          </div>
-        )}
-        {syncing && (
-          <div style={{ background: 'var(--surface2)', color: 'var(--text2)', padding: '8px 16px', borderRadius: 8, marginBottom: 16, fontSize: 13 }}>
-            Đang đồng bộ Google Sheet…
-          </div>
-        )}
-        {importMsg && (
-          <div style={{ background: 'var(--green-light)', color: 'var(--green)', padding: '10px 16px', borderRadius: 8, marginBottom: 16, fontSize: 13.5, fontWeight: 500 }}>
-            {importMsg}
-          </div>
-        )}
+        {sheetError && <div className="banner banner-error">{sheetError}</div>}
+        {syncing && <div className="banner banner-muted">Đang đồng bộ Google Sheet…</div>}
+        {importMsg && <div className="banner banner-success">{importMsg}</div>}
 
         {tab === 'orders' && (
           <>
             {sheetLoading && (
-              <div className="page-header" style={{ opacity: 0.85 }}>
+              <div className="page-header muted">
                 <h2>Đang tải dữ liệu từ Google Sheet…</h2>
               </div>
             )}
             <div className="page-header" style={{ display: sheetLoading ? 'none' : undefined }}>
               <h2>Danh sách đơn hàng</h2>
-              <p>Quản lý toàn bộ đơn hàng may & thêu</p>
+              <p>Quản lý đơn hàng may và thêu — chọn nhiều đơn để thao tác hàng loạt</p>
             </div>
 
             <div className="stats-row" style={{ display: sheetLoading ? 'none' : undefined }}>
@@ -287,29 +597,99 @@ export default function App() {
               </div>
               <div className="stat-card">
                 <div className="stat-label">Doanh thu</div>
-                <div className="stat-val" style={{ fontSize: 20 }}>{stats.revenue > 0 ? (stats.revenue / 1000000).toFixed(1) + 'M' : '—'}</div>
+                <div className="stat-val stat-val-sm">
+                  {stats.revenue > 0 ? (stats.revenue / 1000000).toFixed(1) + 'M' : '—'}
+                </div>
               </div>
             </div>
 
             <div className="filter-chips" style={{ display: sheetLoading ? 'none' : undefined }}>
               {['Tất cả', ...STATUS_OPTIONS].map(s => (
-                <button key={s} className={`chip ${statusFilter === s ? 'active' : ''}`} onClick={() => { setStatusFilter(s); setPage(1) }}>{s}</button>
+                <button
+                  key={s}
+                  type="button"
+                  className={`chip ${statusFilter === s ? 'active' : ''}`}
+                  onClick={() => {
+                    setStatusFilter(s)
+                    setPage(1)
+                  }}
+                >
+                  {s}
+                </button>
               ))}
             </div>
 
-            <div className="toolbar" style={{ display: sheetLoading ? 'none' : undefined }}>
+            <div className="toolbar toolbar-wrap" style={{ display: sheetLoading ? 'none' : undefined }}>
               <div className="toolbar-search">
-                <span className="search-icon">🔍</span>
-                <input placeholder="Tìm tên KH, SĐT, sản phẩm..." value={search} onChange={e => { setSearch(e.target.value); setPage(1) }} />
+                <span className="search-icon" aria-hidden>⌕</span>
+                <input
+                  placeholder="Tìm tên KH, SĐT, sản phẩm..."
+                  value={search}
+                  onChange={e => {
+                    setSearch(e.target.value)
+                    setPage(1)
+                  }}
+                />
               </div>
-              <button className="btn" onClick={exportXLSX}>📤 Xuất Excel</button>
-              <button className="btn btn-primary" onClick={openAdd}>+ Thêm đơn</button>
+              <button type="button" className="btn btn-touch" onClick={exportXLSX}>
+                Xuất Excel
+              </button>
+              <button type="button" className="btn btn-primary btn-touch" onClick={openCreate}>
+                + Lên đơn
+              </button>
             </div>
 
-            <div className="table-wrap" style={{ display: sheetLoading ? 'none' : undefined }}>
+            {selectedIds.length > 0 && (
+              <div className="bulk-bar">
+                <span className="bulk-bar-label">
+                  Đã chọn <strong>{selectedIds.length}</strong> đơn
+                  {selectedNeedTheu < selectedIds.length && (
+                    <span className="bulk-bar-sub"> ({selectedNeedTheu} đơn cần thêu)</span>
+                  )}
+                </span>
+                <div className="bulk-bar-actions">
+                  <button type="button" className="btn btn-touch" onClick={openBulkAssignMay}>
+                    Giao thợ may
+                  </button>
+                  <button type="button" className="btn btn-touch" onClick={openBulkAssignTheu} disabled={!selectedNeedTheu}>
+                    Giao thợ thêu
+                  </button>
+                  <div className="bulk-status-inline">
+                    <select
+                      className="bulk-status-select"
+                      value={bulkStatusChoice}
+                      onChange={e => setBulkStatusChoice(e.target.value)}
+                    >
+                      {STATUS_OPTIONS.map(s => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </select>
+                    <button type="button" className="btn btn-touch" onClick={openBulkStatusModal}>
+                      Đổi trạng thái
+                    </button>
+                  </div>
+                  <button type="button" className="btn btn-touch" onClick={clearSelection}>
+                    Bỏ chọn
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="table-wrap table-desktop" style={{ display: sheetLoading ? 'none' : undefined }}>
               <table>
                 <thead>
                   <tr>
+                    <th className="th-check">
+                      <input
+                        ref={headerSelectAllRef}
+                        type="checkbox"
+                        aria-label="Chọn tất cả đơn trên trang này"
+                        checked={allPageSelected}
+                        onChange={() => selectAllOnPage(pageIds)}
+                      />
+                    </th>
                     <th>Ngày đặt</th>
                     <th>Khách hàng</th>
                     <th>Sản phẩm</th>
@@ -317,44 +697,149 @@ export default function App() {
                     <th>Còn lại</th>
                     <th>Ngày giao</th>
                     <th>Trạng thái</th>
-                    <th></th>
+                    <th className="th-actions">Thao tác</th>
                   </tr>
                 </thead>
                 <tbody>
                   {pageData.length === 0 ? (
-                    <tr><td colSpan={8}>
-                      <div className="empty">
-                        <div className="empty-icon">📭</div>
-                        <p>{orders.length === 0 ? 'Chưa có đơn hàng. Thêm đơn hoặc nhập file Excel.' : 'Không tìm thấy đơn hàng phù hợp.'}</p>
-                      </div>
-                    </td></tr>
-                  ) : pageData.map(o => (
-                    <tr key={o.id}>
-                      <td className="td-muted">{fmtDate(o.ngayDat) || fmtDate(o.ngayThang)}</td>
-                      <td>
-                        <div style={{ fontWeight: 500 }}>{o.tenKH}</div>
-                        <div style={{ fontSize: 12, color: 'var(--text3)' }}>{o.soDienThoai}</div>
-                      </td>
-                      <td>{o.sanPham}</td>
-                      <td style={{ fontWeight: 500 }}>{fmtMoney(o.thanhTien)}</td>
-                      <td style={{ color: o.conLai && parseFloat(String(o.conLai).replace(/\D/g,'')) > 0 ? 'var(--red)' : 'var(--green)', fontWeight: 500 }}>{fmtMoney(o.conLai)}</td>
-                      <td className="td-muted">{fmtDate(o.ngayGuiHang)}</td>
-                      <td><span className={`badge ${STATUS_CLASS[o.trangThai] || 'badge-new'}`}>{o.trangThai || 'Mới'}</span></td>
-                      <td>
-                        <div style={{ display: 'flex', gap: 6 }}>
-                          <button className="btn btn-sm" onClick={() => openEdit(o)}>✏️</button>
-                          <button className="btn btn-sm" onClick={() => deleteOrder(o.id)} style={{ color: 'var(--red)' }}>🗑</button>
+                    <tr>
+                      <td colSpan={9}>
+                        <div className="empty">
+                          <div className="empty-icon" aria-hidden>
+                            —
+                          </div>
+                          <p>
+                            {orders.length === 0
+                              ? 'Chưa có đơn hàng. Lên đơn hoặc nhập Excel.'
+                              : 'Không tìm thấy đơn phù hợp.'}
+                          </p>
                         </div>
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    pageData.map(o => {
+                      const { may, theu } = orderSummaryLines(o)
+                      return (
+                        <tr key={o.id}>
+                          <td>
+                            <input
+                              type="checkbox"
+                              checked={selectedIds.includes(o.id)}
+                              onChange={() => toggleSelect(o.id)}
+                              aria-label={'Chọn ' + o.tenKH}
+                            />
+                          </td>
+                          <td className="td-muted">{fmtDate(o.ngayDat) || fmtDate(o.ngayThang)}</td>
+                          <td>
+                            <div className="cell-strong">{o.tenKH}</div>
+                            <div className="cell-sub">{o.soDienThoai}</div>
+                          </td>
+                          <td>{o.sanPham}</td>
+                          <td className="cell-strong">{fmtMoney(o.thanhTien)}</td>
+                          <td
+                            className="cell-strong"
+                            style={{
+                              color:
+                                o.conLai && parseFloat(String(o.conLai).replace(/\D/g, '')) > 0
+                                  ? 'var(--red)'
+                                  : 'var(--green)',
+                            }}
+                          >
+                            {fmtMoney(o.conLai)}
+                          </td>
+                          <td className="td-muted">{fmtDate(o.ngayGuiHang)}</td>
+                          <td>
+                            <span className={`badge ${STATUS_CLASS[o.trangThai] || 'badge-new'}`}>{o.trangThai || 'Mới'}</span>
+                            {o.khongCanTheu && (
+                              <span className="badge badge-muted" style={{ marginLeft: 6 }}>
+                                Không thêu
+                              </span>
+                            )}
+                          </td>
+                          <td>
+                            <div className="table-actions-col">
+                              <span className="table-meta" title="May">
+                                {may}
+                              </span>
+                              <span className="table-meta" title="Thêu">
+                                {theu}
+                              </span>
+                              {renderRowActions(o)}
+                            </div>
+                          </td>
+                        </tr>
+                      )
+                    })
+                  )}
                 </tbody>
               </table>
               {totalPages > 1 && (
                 <div className="pagination">
                   <span className="page-info">{filtered.length} đơn</span>
                   {Array.from({ length: totalPages }, (_, i) => i + 1).map(p => (
-                    <button key={p} className={`page-btn ${page === p ? 'active' : ''}`} onClick={() => setPage(p)}>{p}</button>
+                    <button
+                      key={p}
+                      type="button"
+                      className={`page-btn ${page === p ? 'active' : ''}`}
+                      onClick={() => setPage(p)}
+                    >
+                      {p}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="order-cards" style={{ display: sheetLoading ? 'none' : undefined }}>
+              {pageData.length === 0 ? (
+                <div className="empty card-empty">
+                  <p>{orders.length === 0 ? 'Chưa có đơn hàng.' : 'Không có đơn trên trang này.'}</p>
+                </div>
+              ) : (
+                pageData.map(o => {
+                  const { may, theu } = orderSummaryLines(o)
+                  return (
+                    <article key={o.id} className="order-card">
+                      <div className="order-card-top">
+                        <label className="order-card-check">
+                          <input type="checkbox" checked={selectedIds.includes(o.id)} onChange={() => toggleSelect(o.id)} />
+                          <span className={`badge ${STATUS_CLASS[o.trangThai] || 'badge-new'}`}>{o.trangThai || 'Mới'}</span>
+                          {o.khongCanTheu && <span className="badge badge-muted">Không thêu</span>}
+                        </label>
+                        <div className="order-card-date">{fmtDate(o.ngayDat) || fmtDate(o.ngayThang)}</div>
+                      </div>
+                      <div className="order-card-name">{o.tenKH}</div>
+                      <div className="order-card-sub">{o.soDienThoai}</div>
+                      <div className="order-card-product">{o.sanPham}</div>
+                      <div className="order-card-money">
+                        <span>{fmtMoney(o.thanhTien)}</span>
+                        <span className="order-card-conlai">Còn: {fmtMoney(o.conLai)}</span>
+                      </div>
+                      <div className="order-card-flow">
+                        <div>
+                          <span className="flow-label">May</span> {may}
+                        </div>
+                        <div>
+                          <span className="flow-label">Thêu</span> {theu}
+                        </div>
+                      </div>
+                      <div className="order-card-actions">{renderRowActions(o)}</div>
+                    </article>
+                  )
+                })
+              )}
+              {totalPages > 1 && (
+                <div className="pagination card-pagination">
+                  <span className="page-info">{filtered.length} đơn</span>
+                  {Array.from({ length: totalPages }, (_, i) => i + 1).map(p => (
+                    <button
+                      key={p}
+                      type="button"
+                      className={`page-btn ${page === p ? 'active' : ''}`}
+                      onClick={() => setPage(p)}
+                    >
+                      {p}
+                    </button>
                   ))}
                 </div>
               )}
@@ -366,35 +851,40 @@ export default function App() {
           <>
             <div className="page-header">
               <h2>Nhập dữ liệu từ Excel</h2>
-              <p>Import file .xlsx theo cấu trúc Quản Lý Khách Hàng Tâm Anh</p>
+              <p>File .xlsx — sheet đầu tiên</p>
             </div>
-            <div className="table-wrap" style={{ padding: 24 }}>
+            <div className="table-wrap import-panel">
               <label className="import-area">
-                <div style={{ fontSize: 36 }}>📂</div>
-                <p>Kéo thả hoặc nhấn để chọn file Excel</p>
-                <p className="sub">Hỗ trợ file .xlsx — đúng cấu trúc sheet "Đơn Hàng"</p>
-                <input type="file" accept=".xlsx,.xls" style={{ display: 'none' }} onChange={handleImport} />
+                <div className="import-area-icon" aria-hidden>
+                  +
+                </div>
+                <p>Chọn file Excel</p>
+                <p className="sub">.xlsx / .xls</p>
+                <input type="file" accept=".xlsx,.xls" className="visually-hidden" onChange={handleImport} />
               </label>
-              <div style={{ marginTop: 24, padding: '16px 20px', background: 'var(--surface2)', borderRadius: 8 }}>
-                <p style={{ fontWeight: 600, marginBottom: 8, fontSize: 13 }}>Cấu trúc cột cần có trong file:</p>
-                <p style={{ fontSize: 12.5, color: 'var(--text2)', lineHeight: 2 }}>
-                  Ngày tháng • Tên KH • Số điện thoại • Sản phẩm • Thành tiền • Tiền cọc • Còn lại • Ngày đặt • Ngày gửi hàng • Giao thợ may • Thợ may trả • Giao thợ thêu • Thợ thêu trả • Trạng thái
+              <div className="import-hint">
+                <p className="import-hint-title">Cột hỗ trợ (có thể thiếu cột mới — sẽ để trống):</p>
+                <p className="import-hint-body">
+                  Ngày tháng, Tên KH, Số điện thoại, Sản phẩm, Thành tiền, Tiền cọc, Còn lại, Ngày đặt, Ngày gửi hàng, Giao thợ
+                  may, Ngày giao thợ may, Thợ may trả, Giao thợ thêu, Ngày giao thợ thêu, Thợ thêu trả, Không cần thêu (Có
+                  / để trống), Trạng thái
                 </p>
               </div>
-              <div style={{ marginTop: 16, display: 'flex', gap: 10 }}>
+              <div className="import-actions">
                 <button
-                  className="btn"
+                  type="button"
+                  className="btn btn-touch"
                   onClick={async () => {
                     if (!confirm('Xoá toàn bộ dữ liệu?')) return
                     try {
                       await save([])
                       alert('Đã xoá toàn bộ dữ liệu')
                     } catch {
-                      alert('Không xoá được trên Sheet.')
+                      alert('Không xoá được.')
                     }
                   }}
                 >
-                  🗑 Xoá tất cả dữ liệu
+                  Xoá tất cả dữ liệu
                 </button>
               </div>
             </div>
@@ -403,79 +893,248 @@ export default function App() {
       </main>
 
       {showModal && (
-        <div className="modal-overlay" onClick={e => e.target === e.currentTarget && setShowModal(false)}>
-          <div className="modal">
+        <div className="modal-overlay" role="presentation" onClick={e => e.target === e.currentTarget && closeModal()}>
+          <div className="modal modal-sheet" role="dialog" aria-modal="true" aria-labelledby="modal-title">
             <div className="modal-header">
-              <h3>{editOrder !== null ? 'Sửa đơn hàng' : 'Thêm đơn hàng mới'}</h3>
-              <button className="modal-close" onClick={() => setShowModal(false)}>×</button>
+              <h3 id="modal-title">{modalTitle()}</h3>
+              <button type="button" className="modal-close btn-touch-icon" onClick={closeModal} aria-label="Đóng">
+                ×
+              </button>
             </div>
             <div className="modal-body">
-              <div className="form-grid">
-                <div className="form-group">
-                  <label>Tên khách hàng *</label>
-                  <input value={form.tenKH} onChange={e => setForm(f => ({ ...f, tenKH: e.target.value }))} placeholder="Nguyễn Thị A" />
-                </div>
-                <div className="form-group">
-                  <label>Số điện thoại</label>
-                  <input value={form.soDienThoai} onChange={e => setForm(f => ({ ...f, soDienThoai: e.target.value }))} placeholder="0901 234 567" />
-                </div>
-                <div className="form-group full">
-                  <label>Sản phẩm</label>
-                  <input value={form.sanPham} onChange={e => setForm(f => ({ ...f, sanPham: e.target.value }))} placeholder="Áo dài, khăn thêu..." />
-                </div>
+              {(modalMode === 'create' || modalMode === 'fullEdit') && (
+                <div className="form-grid">
+                  <div className="form-group">
+                    <label>Tên khách hàng *</label>
+                    <input
+                      value={form.tenKH}
+                      onChange={e => setForm(f => ({ ...f, tenKH: e.target.value }))}
+                      placeholder="Nguyễn Thị A"
+                      autoComplete="name"
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label>Số điện thoại</label>
+                    <input
+                      value={form.soDienThoai}
+                      onChange={e => setForm(f => ({ ...f, soDienThoai: e.target.value }))}
+                      placeholder="0901 234 567"
+                      inputMode="tel"
+                    />
+                  </div>
+                  <div className="form-group full">
+                    <label>Sản phẩm</label>
+                    <input
+                      value={form.sanPham}
+                      onChange={e => setForm(f => ({ ...f, sanPham: e.target.value }))}
+                      placeholder="Áo dài, khăn…"
+                    />
+                  </div>
 
-                <div className="form-section">Tài chính</div>
-                <div className="form-group">
-                  <label>Thành tiền (VNĐ)</label>
-                  <input value={form.thanhTien} onChange={e => setForm(f => ({ ...f, thanhTien: e.target.value }))} placeholder="500000" />
-                </div>
-                <div className="form-group">
-                  <label>Tiền cọc</label>
-                  <input value={form.tienCoc} onChange={e => setForm(f => ({ ...f, tienCoc: e.target.value }))} placeholder="200000" />
-                </div>
-                <div className="form-group">
-                  <label>Còn lại</label>
-                  <input value={form.conLai} onChange={e => setForm(f => ({ ...f, conLai: e.target.value }))} placeholder="300000" />
-                </div>
-                <div className="form-group">
-                  <label>Trạng thái</label>
-                  <select value={form.trangThai} onChange={e => setForm(f => ({ ...f, trangThai: e.target.value }))}>
-                    {STATUS_OPTIONS.map(s => <option key={s}>{s}</option>)}
-                  </select>
-                </div>
+                  <div className="form-section">Tài chính</div>
+                  <div className="form-group">
+                    <label>Thành tiền (VNĐ)</label>
+                    <input
+                      value={form.thanhTien}
+                      onChange={e => setForm(f => ({ ...f, thanhTien: e.target.value }))}
+                      placeholder="500000"
+                      inputMode="decimal"
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label>Tiền cọc</label>
+                    <input value={form.tienCoc} onChange={e => setForm(f => ({ ...f, tienCoc: e.target.value }))} placeholder="0" />
+                  </div>
+                  <div className="form-group">
+                    <label>Còn lại</label>
+                    <input value={form.conLai} onChange={e => setForm(f => ({ ...f, conLai: e.target.value }))} placeholder="0" />
+                  </div>
+                  <div className="form-group">
+                    <label>Trạng thái</label>
+                    <select value={form.trangThai} onChange={e => setForm(f => ({ ...f, trangThai: e.target.value }))}>
+                      {STATUS_OPTIONS.map(s => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-                <div className="form-section">Ngày tháng</div>
-                <div className="form-group">
-                  <label>Ngày đặt</label>
-                  <input type="date" value={form.ngayDat} onChange={e => setForm(f => ({ ...f, ngayDat: e.target.value }))} />
-                </div>
-                <div className="form-group">
-                  <label>Ngày gửi hàng</label>
-                  <input type="date" value={form.ngayGuiHang} onChange={e => setForm(f => ({ ...f, ngayGuiHang: e.target.value }))} />
-                </div>
+                  <div className="form-section">Ngày giao hàng</div>
+                  <div className="form-group">
+                    <label>Ngày đặt</label>
+                    <input type="date" value={form.ngayDat} onChange={e => setForm(f => ({ ...f, ngayDat: e.target.value }))} />
+                  </div>
+                  <div className="form-group">
+                    <label>Ngày gửi hàng</label>
+                    <input
+                      type="date"
+                      value={form.ngayGuiHang}
+                      onChange={e => setForm(f => ({ ...f, ngayGuiHang: e.target.value }))}
+                    />
+                  </div>
 
-                <div className="form-section">Thợ may & Thêu</div>
-                <div className="form-group">
-                  <label>Giao thợ may</label>
-                  <input value={form.giaoThoMay} onChange={e => setForm(f => ({ ...f, giaoThoMay: e.target.value }))} placeholder="Tên thợ may..." />
+                  <div className="form-section">Thợ may</div>
+                  <div className="form-group">
+                    <label>Tên thợ may</label>
+                    <input
+                      value={form.giaoThoMay}
+                      onChange={e => setForm(f => ({ ...f, giaoThoMay: e.target.value }))}
+                      placeholder="Tên thợ may"
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label>Ngày giao vải cho thợ may</label>
+                    <input
+                      type="date"
+                      value={form.ngayGiaoThoMay}
+                      onChange={e => setForm(f => ({ ...f, ngayGiaoThoMay: e.target.value }))}
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label>Ngày thợ may trả</label>
+                    <input type="date" value={form.thoMayTra} onChange={e => setForm(f => ({ ...f, thoMayTra: e.target.value }))} />
+                  </div>
+
+                  <div className="form-section">Thợ thêu</div>
+                  <label className="form-check full">
+                    <input
+                      type="checkbox"
+                      checked={!!form.khongCanTheu}
+                      onChange={e => setForm(f => ({ ...f, khongCanTheu: e.target.checked }))}
+                    />
+                    <span>Đơn này không cần giao thợ thêu</span>
+                  </label>
+                  {!form.khongCanTheu && (
+                    <>
+                      <div className="form-group">
+                        <label>Tên thợ thêu</label>
+                        <input
+                          value={form.giaoThoTheu}
+                          onChange={e => setForm(f => ({ ...f, giaoThoTheu: e.target.value }))}
+                          placeholder="Tên thợ thêu"
+                        />
+                      </div>
+                      <div className="form-group">
+                        <label>Ngày giao cho thợ thêu</label>
+                        <input
+                          type="date"
+                          value={form.ngayGiaoThoTheu}
+                          onChange={e => setForm(f => ({ ...f, ngayGiaoThoTheu: e.target.value }))}
+                        />
+                      </div>
+                      <div className="form-group">
+                        <label>Ngày thợ thêu trả</label>
+                        <input
+                          type="date"
+                          value={form.thoTheuTra}
+                          onChange={e => setForm(f => ({ ...f, thoTheuTra: e.target.value }))}
+                        />
+                      </div>
+                    </>
+                  )}
                 </div>
-                <div className="form-group">
-                  <label>Thợ may trả</label>
-                  <input type="date" value={form.thoMayTra} onChange={e => setForm(f => ({ ...f, thoMayTra: e.target.value }))} />
+              )}
+
+              {modalMode === 'assignMay' && (
+                <div className="form-grid">
+                  {bulkIds?.length ? (
+                    <p className="form-hint full">Áp dụng cùng thông tin sau cho {bulkIds.length} đơn đã chọn.</p>
+                  ) : (
+                    <p className="form-hint full">Cập nhật giao vải / nhận hàng từ thợ may cho một đơn.</p>
+                  )}
+                  <div className="form-group full">
+                    <label>Tên thợ may</label>
+                    <input
+                      value={form.giaoThoMay}
+                      onChange={e => setForm(f => ({ ...f, giaoThoMay: e.target.value }))}
+                      placeholder="Tên thợ may"
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label>Ngày giao vải cho thợ may</label>
+                    <input
+                      type="date"
+                      value={form.ngayGiaoThoMay}
+                      onChange={e => setForm(f => ({ ...f, ngayGiaoThoMay: e.target.value }))}
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label>Ngày thợ may trả</label>
+                    <input type="date" value={form.thoMayTra} onChange={e => setForm(f => ({ ...f, thoMayTra: e.target.value }))} />
+                  </div>
+                  <div className="form-group full">
+                    <label>Ngày gửi hàng (tuỳ chọn)</label>
+                    <input
+                      type="date"
+                      value={form.ngayGuiHang}
+                      onChange={e => setForm(f => ({ ...f, ngayGuiHang: e.target.value }))}
+                    />
+                  </div>
                 </div>
-                <div className="form-group">
-                  <label>Giao thợ thêu</label>
-                  <input value={form.giaoThoTheu} onChange={e => setForm(f => ({ ...f, giaoThoTheu: e.target.value }))} placeholder="Tên thợ thêu..." />
+              )}
+
+              {modalMode === 'assignTheu' && (
+                <div className="form-grid">
+                  {bulkIds?.length ? (
+                    <p className="form-hint full">Chỉ áp dụng cho đơn chưa đánh dấu “không cần thêu”. Đang gán {bulkIds.length} đơn.</p>
+                  ) : (
+                    <p className="form-hint full">Giao áo đã may cho thợ thêu.</p>
+                  )}
+                  <div className="form-group full">
+                    <label>Tên thợ thêu</label>
+                    <input
+                      value={form.giaoThoTheu}
+                      onChange={e => setForm(f => ({ ...f, giaoThoTheu: e.target.value }))}
+                      placeholder="Tên thợ thêu"
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label>Ngày giao cho thợ thêu</label>
+                    <input
+                      type="date"
+                      value={form.ngayGiaoThoTheu}
+                      onChange={e => setForm(f => ({ ...f, ngayGiaoThoTheu: e.target.value }))}
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label>Ngày thợ thêu trả</label>
+                    <input
+                      type="date"
+                      value={form.thoTheuTra}
+                      onChange={e => setForm(f => ({ ...f, thoTheuTra: e.target.value }))}
+                    />
+                  </div>
                 </div>
-                <div className="form-group">
-                  <label>Thợ thêu trả</label>
-                  <input type="date" value={form.thoTheuTra} onChange={e => setForm(f => ({ ...f, thoTheuTra: e.target.value }))} />
+              )}
+
+              {modalMode === 'bulkStatus' && (
+                <div className="form-grid">
+                  <p className="form-hint full">Đặt trạng thái mới cho {bulkIds?.length || 0} đơn đã chọn.</p>
+                  <div className="form-group full">
+                    <label>Trạng thái</label>
+                    <select value={form.trangThai} onChange={e => setForm(f => ({ ...f, trangThai: e.target.value }))}>
+                      {STATUS_OPTIONS.map(s => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
             <div className="modal-footer">
-              <button className="btn" onClick={() => setShowModal(false)}>Huỷ</button>
-              <button className="btn btn-primary" onClick={submitForm}>{editOrder !== null ? 'Lưu thay đổi' : 'Thêm đơn hàng'}</button>
+              <button type="button" className="btn btn-touch" onClick={closeModal}>
+                Huỷ
+              </button>
+              <button type="button" className="btn btn-primary btn-touch" onClick={submitForm}>
+                {modalMode === 'create'
+                  ? 'Thêm đơn'
+                  : modalMode === 'bulkStatus'
+                    ? 'Áp dụng'
+                    : 'Lưu'}
+              </button>
             </div>
           </div>
         </div>

@@ -40,7 +40,32 @@
 3. **Chia sẻ** Sheet → thêm email service account (dạng `...@...gserviceaccount.com`) với quyền **Biên tập viên**.
 4. Copy **ID** trong URL: `https://docs.google.com/spreadsheets/d/`**`PASTE_ID_HERE`**`/edit`
 
-API sẽ ghi **18 cột** (15 cột gốc + `Ngày giao thợ may`, `Ngày giao thợ thêu`, `Không cần thêu`). Sheet cũ chỉ có 15 cột vẫn đọc được; lần lưu sau sẽ mở rộng đủ cột.
+### Cấu trúc Sheet chính thức (dòng 1 = tiêu đề, dòng 2 trở đi = đơn)
+
+Tab mặc định **`Đơn Hàng`**. API ghi đủ **18 cột** theo đúng thứ tự sau (cột **A–R**). Bạn có thể tạo dòng 1 trong Sheet trùng tên cột này; lần lưu từ app sẽ ghi lại hàng tiêu đề + dữ liệu.
+
+| Cột | Tiêu đề cột | Ghi chú |
+|-----|----------------|--------|
+| A | id | Số id nội bộ (app tự gán khi tạo đơn) |
+| B | Ngày tháng | Tuỳ dùng / import |
+| C | Tên KH | Bắt buộc có để đơn hợp lệ |
+| D | Số điện thoại | |
+| E | Sản phẩm | |
+| F | Thành tiền | |
+| G | Tiền cọc | |
+| H | Còn lại | |
+| I | Ngày đặt | Định dạng ngày (YYYY-MM-DD khi nhập từ form) |
+| J | Ngày gửi hàng | |
+| K | Giao thợ may | **Tên** thợ may |
+| L | Thợ may trả | **Ngày** thợ may trả |
+| M | Giao thợ thêu | **Tên** thợ thêu |
+| N | Thợ thêu trả | **Ngày** thợ thêu trả |
+| O | Trạng thái | Mới / Đang xử lý / … |
+| P | Ngày giao thợ may | Ngày giao vải cho thợ may |
+| Q | Ngày giao thợ thêu | Ngày giao cho thợ thêu |
+| R | Không cần thêu | Điền **`Có`** nếu đơn không cần thêu; để trống = cần thêu |
+
+Sheet cũ chỉ có **15 cột (A–O)** vẫn đọc được; cột P–R thiếu sẽ coi như trống. Lần **lưu** từ app sau đó sẽ ghi đủ 18 cột.
 
 ### 3) Biến môi trường trên Vercel
 Trong project Vercel → **Settings → Environment Variables**:

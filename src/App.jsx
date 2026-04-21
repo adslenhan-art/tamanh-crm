@@ -974,63 +974,97 @@ export default function App() {
                     />
                   </div>
 
-                  <div className="form-section">Thợ may</div>
-                  <div className="form-group">
-                    <label>Tên thợ may</label>
-                    <input
-                      value={form.giaoThoMay}
-                      onChange={e => setForm(f => ({ ...f, giaoThoMay: e.target.value }))}
-                      placeholder="Tên thợ may"
-                    />
-                  </div>
-                  <div className="form-group">
-                    <label>Ngày giao vải cho thợ may</label>
-                    <input
-                      type="date"
-                      value={form.ngayGiaoThoMay}
-                      onChange={e => setForm(f => ({ ...f, ngayGiaoThoMay: e.target.value }))}
-                    />
-                  </div>
-                  <div className="form-group">
-                    <label>Ngày thợ may trả</label>
-                    <input type="date" value={form.thoMayTra} onChange={e => setForm(f => ({ ...f, thoMayTra: e.target.value }))} />
-                  </div>
-
-                  <div className="form-section">Thợ thêu</div>
-                  <label className="form-check full">
-                    <input
-                      type="checkbox"
-                      checked={!!form.khongCanTheu}
-                      onChange={e => setForm(f => ({ ...f, khongCanTheu: e.target.checked }))}
-                    />
-                    <span>Đơn này không cần giao thợ thêu</span>
-                  </label>
-                  {!form.khongCanTheu && (
+                  {modalMode === 'create' && (
                     <>
+                      <div className="form-section">Bước thêu</div>
+                      <p className="form-hint full">
+                        Thợ may và thợ thêu (tên, ngày giao, ngày trả) nhập sau trong danh sách đơn: Giao may / Giao thêu hoặc Sửa đủ.
+                      </p>
+                      <fieldset className="form-fieldset full">
+                        <legend className="form-legend">Đơn có cần thêu không?</legend>
+                        <label className="form-radio">
+                          <input
+                            type="radio"
+                            name="canTheuCreate"
+                            checked={!form.khongCanTheu}
+                            onChange={() => setForm(f => ({ ...f, khongCanTheu: false }))}
+                          />
+                          <span>Cần thêu (sau này giao thợ thêu)</span>
+                        </label>
+                        <label className="form-radio">
+                          <input
+                            type="radio"
+                            name="canTheuCreate"
+                            checked={!!form.khongCanTheu}
+                            onChange={() => setForm(f => ({ ...f, khongCanTheu: true }))}
+                          />
+                          <span>Không cần thêu</span>
+                        </label>
+                      </fieldset>
+                    </>
+                  )}
+
+                  {modalMode === 'fullEdit' && (
+                    <>
+                      <div className="form-section">Thợ may</div>
                       <div className="form-group">
-                        <label>Tên thợ thêu</label>
+                        <label>Tên thợ may</label>
                         <input
-                          value={form.giaoThoTheu}
-                          onChange={e => setForm(f => ({ ...f, giaoThoTheu: e.target.value }))}
-                          placeholder="Tên thợ thêu"
+                          value={form.giaoThoMay}
+                          onChange={e => setForm(f => ({ ...f, giaoThoMay: e.target.value }))}
+                          placeholder="Tên thợ may"
                         />
                       </div>
                       <div className="form-group">
-                        <label>Ngày giao cho thợ thêu</label>
+                        <label>Ngày giao vải cho thợ may</label>
                         <input
                           type="date"
-                          value={form.ngayGiaoThoTheu}
-                          onChange={e => setForm(f => ({ ...f, ngayGiaoThoTheu: e.target.value }))}
+                          value={form.ngayGiaoThoMay}
+                          onChange={e => setForm(f => ({ ...f, ngayGiaoThoMay: e.target.value }))}
                         />
                       </div>
                       <div className="form-group">
-                        <label>Ngày thợ thêu trả</label>
-                        <input
-                          type="date"
-                          value={form.thoTheuTra}
-                          onChange={e => setForm(f => ({ ...f, thoTheuTra: e.target.value }))}
-                        />
+                        <label>Ngày thợ may trả</label>
+                        <input type="date" value={form.thoMayTra} onChange={e => setForm(f => ({ ...f, thoMayTra: e.target.value }))} />
                       </div>
+
+                      <div className="form-section">Thợ thêu</div>
+                      <label className="form-check full">
+                        <input
+                          type="checkbox"
+                          checked={!!form.khongCanTheu}
+                          onChange={e => setForm(f => ({ ...f, khongCanTheu: e.target.checked }))}
+                        />
+                        <span>Đơn này không cần giao thợ thêu</span>
+                      </label>
+                      {!form.khongCanTheu && (
+                        <>
+                          <div className="form-group">
+                            <label>Tên thợ thêu</label>
+                            <input
+                              value={form.giaoThoTheu}
+                              onChange={e => setForm(f => ({ ...f, giaoThoTheu: e.target.value }))}
+                              placeholder="Tên thợ thêu"
+                            />
+                          </div>
+                          <div className="form-group">
+                            <label>Ngày giao cho thợ thêu</label>
+                            <input
+                              type="date"
+                              value={form.ngayGiaoThoTheu}
+                              onChange={e => setForm(f => ({ ...f, ngayGiaoThoTheu: e.target.value }))}
+                            />
+                          </div>
+                          <div className="form-group">
+                            <label>Ngày thợ thêu trả</label>
+                            <input
+                              type="date"
+                              value={form.thoTheuTra}
+                              onChange={e => setForm(f => ({ ...f, thoTheuTra: e.target.value }))}
+                            />
+                          </div>
+                        </>
+                      )}
                     </>
                   )}
                 </div>
